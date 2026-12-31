@@ -692,3 +692,26 @@ body.lifting .filter[data-drop="true"] .count {
   background: linear-gradient(180deg, rgba(106, 92, 255, 0.3), rgba(154, 92, 255, 0.12) 55%, rgba(255, 111, 177, 0.06));
   box-shadow: inset 0 0 0 2px rgba(106, 92, 255, 0.35);
 }
+
+/* ---------- dragging a card up or down within its tab ---------- */
+.row {
+  transition: translate 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.row[data-held="true"] {
+  z-index: 6;
+}
+.row[data-held="true"] .card {
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 0 0 2px rgba(106, 92, 255, 0.3),
+    0 18px 40px rgba(60, 60, 140, 0.24);
+}
+.row.reordering {
+  transition: none;
+}
+.row.settling {
+  transition: translate 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.row.snap {
+  transition: none;
+}

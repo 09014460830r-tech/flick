@@ -5,11 +5,13 @@ export interface Task {
   text: string;
   bucket: Bucket;
   done: boolean;
+  /** Position inside its bucket: lower sits higher. */
+  rank: number;
   created_at: number;
   updated_at: number;
 }
 
-export type TaskPatch = Partial<Pick<Task, "text" | "bucket" | "done">>;
+export type TaskPatch = Partial<Pick<Task, "text" | "bucket" | "done" | "rank">>;
 
 export interface User {
   id: string;
@@ -59,12 +61,15 @@ const isBucket = (b: unknown): b is Bucket => BUCKETS.includes(b as Bucket);
 /** Accepts server rows (done as 0/1) and tasks saved by earlier versions (todo/doing/done status). */
 export function normalizeTask(raw: unknown): Task {
   const t = raw as Partial<Omit<Task, "done">> & { status?: string; done?: unknown };
+  const created_at = Number(t.created_at) || Date.now();
+  const rank = Number(t.rank);
   return {
     id: String(t.id),
     text: String(t.text ?? ""),
     bucket: isBucket(t.bucket) ? t.bucket : "now",
     done: t.done === undefined ? t.status === "done" : t.done === true || t.done === 1,
-    created_at: Number(t.created_at) || Date.now(),
+    rank: t.rank !== null && t.rank !== undefined && Number.isFinite(rank) ? rank : -created_at,
+    created_at,
     updated_at: Number(t.updated_at) || Date.now(),
   };
 }

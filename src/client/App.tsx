@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
 import { BUCKET_LABEL, type Bucket, type Task } from "./lib/api";
-import { addTasks, boot, editTask, logout, moveTask, removeTask, toast, useStore } from "./lib/store";
+import { addTasks, boot, editTask, logout, moveTask, rankTask, removeTask, toast, useStore } from "./lib/store";
 import { Ambient } from "./components/Ambient";
 import { Header } from "./components/Header";
 import { Composer } from "./components/Composer";
@@ -13,7 +13,7 @@ import { AiSheet, type AiRequest } from "./components/AiSheet";
 import { LoginSheet } from "./components/LoginSheet";
 import { Inbox } from "./components/Icons";
 
-const newestFirst = (a: Task, b: Task) => b.created_at - a.created_at;
+const byRank = (a: Task, b: Task) => a.rank - b.rank;
 const recentlyFinishedFirst = (a: Task, b: Task) => b.updated_at - a.updated_at;
 const HINT_KEY = "flick:hinted";
 
@@ -58,12 +58,23 @@ export function App() {
     () =>
       filter === "done"
         ? tasks.filter((t) => t.done).sort(recentlyFinishedFirst)
-        : tasks.filter((t) => !t.done && t.bucket === filter).sort(newestFirst),
+        : tasks.filter((t) => !t.done && t.bucket === filter).sort(byRank),
     [tasks, filter],
   );
 
   // New memos land in the open tab's bucket ("今すぐ" while viewing finished tasks).
   const target: Bucket = filter === "done" ? "now" : filter;
+
+  /** Moves a task to index `to` of the open tab, ranking it between its new neighbours. */
+  const reorder = (task: Task, to: number) => {
+    const rest = visible.filter((t) => t.id !== task.id);
+    to = Math.max(0, Math.min(rest.length, to));
+    if (to === visible.indexOf(task)) return;
+    const above = rest[to - 1];
+    const below = rest[to];
+    const rank = above && below ? (above.rank + below.rank) / 2 : above ? above.rank + 1 : below ? below.rank - 1 : task.rank;
+    rankTask(task.id, rank);
+  };
 
   const requestAi = (req: AiRequest) => (user ? setAi(req) : setLoginOpen(true));
 
@@ -99,6 +110,8 @@ export function App() {
                         key={task.id}
                         task={task}
                         nudge={nudge && i === 0}
+                        onReorder={filter === "done" ? undefined : (to) => reorder(task, to)}
+                        onNudge={filter === "done" ? undefined : (by) => reorder(task, i + by)}
                         onMove={(b) => moveTask(task.id, { bucket: b, done: false }, `「${BUCKET_LABEL[b]}」に移動しました`)}
                         onDone={() => moveTask(task.id, { done: true }, "完了しました")}
                         onRestore={() =>

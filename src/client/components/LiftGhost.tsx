@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, animate, motion, useMotionValue } from "motion/react";
 import type { Filter } from "./Filters";
@@ -62,7 +62,8 @@ export function LiftGhost({ lift, text, current, onDrop, onEnd }: Props) {
   const latest = useRef({ current, onDrop, onEnd, home });
   latest.current = { current, onDrop, onEnd, home };
 
-  useEffect(() => {
+  // Layout effect: the card is handed over mid-gesture and must catch the very next pointer event.
+  useLayoutEffect(() => {
     document.body.classList.add("lifting");
     const follow = { type: "spring", stiffness: 700, damping: 40 } as const;
     animate(scale, 1, { type: "spring", stiffness: 500, damping: 22 });

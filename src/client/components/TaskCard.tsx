@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import {
   AnimatePresence,
   animate,
@@ -12,6 +13,7 @@ import { BUCKETS, BUCKET_LABEL, type Bucket, type Task } from "../lib/api";
 import { Check, Trash, Undo } from "./Icons";
 import type { Filter } from "./Filters";
 import { LiftGhost, type Lift } from "./LiftGhost";
+import { useHold, type Hold } from "./useHold";
 
 export const BUCKET_COLOR: Record<Bucket, string> = {
   now: "#ff7a45",
@@ -36,6 +38,10 @@ interface Props {
   onEdit: (text: string) => void;
   /** Long-press, drag and release over a tab. */
   onDropTo: (target: Filter) => void;
+  /** Long-press and drag up or down: the new index in the visible list. */
+  onReorder?: (to: number) => void;
+  /** Keyboard: move one place up (-1) or down (1). */
+  onNudge?: (by: -1 | 1) => void;
 }
 
 interface FlickAction {
@@ -48,7 +54,7 @@ interface FlickAction {
 const fade = (hex: string, alpha: number) =>
   hex + Math.round(alpha * 255).toString(16).padStart(2, "0");
 
-export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onEdit, onDropTo }: Props) {
+export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onEdit, onDropTo, onReorder, onNudge }: Props) {
   const x = useMotionValue(0);
   const rowRef = useRef<HTMLLIElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -57,8 +63,24 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
   const dragged = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const [hold, setHold] = useState<Hold | null>(null);
   const [lift, setLift] = useState<Lift | null>(null);
   const endLift = useCallback(() => setLift(null), []);
+
+  // A held card first waits to see where it is dragged: up/down reorders, sideways carries.
+  useHold(rowRef, hold, {
+    canReorder: !!onReorder,
+    onCarry: (px, py) => {
+      const rect = cardRef.current?.getBoundingClientRect();
+      // Synchronous, so the ghost is listening before the pointer can be released.
+      flushSync(() => {
+        setHold(null);
+        if (rect) setLift({ startX: px, startY: py, rect });
+      });
+    },
+    onReorder: (to) => flushSync(() => onReorder?.(to)),
+    onEnd: () => setHold(null),
+  });
 
   const cancelPress = () => {
     if (press.current) clearTimeout(press.current.timer);
@@ -69,12 +91,10 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
     cancelPress();
     const timer = window.setTimeout(() => {
       press.current = null;
-      const rect = cardRef.current?.getBoundingClientRect();
-      if (!rect) return;
       dragged.current = true;
       x.set(0);
       navigator.vibrate?.(12);
-      setLift({ startX: clientX, startY: clientY, rect });
+      setHold({ x: clientX, y: clientY });
     }, LONG_PRESS_MS);
     press.current = { timer, x: clientX, y: clientY };
   };
@@ -83,6 +103,7 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
   // A card flicked out of one tab can come straight back (another tab, or undo) before its
   // exit finishes; it is then reused as-is, so put it back at rest.
   const isPresent = useIsPresent();
+  const held = !!hold || !!lift;
   useEffect(() => {
     if (!isPresent) return;
     x.set(0);
@@ -158,6 +179,8 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
       data-testid="task"
       data-bucket={task.bucket}
       data-done={task.done}
+      data-present={isPresent}
+      data-held={!!hold}
       layout="position"
       initial={{ opacity: 0, y: -14, scale: 0.96, filter: "blur(6px)" }}
       animate={{ opacity: 1, y: 0, scale: 1, filter: "blur(0px)" }}
@@ -178,7 +201,7 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
       <motion.div
         className="card glass"
         style={{ x, rotate: tilt }}
-        drag={expanded || lift ? false : "x"}
+        drag={expanded || held ? false : "x"}
         dragDirectionLock
         dragConstraints={{ left: 0, right: 0 }}
         dragElastic={1}
@@ -202,7 +225,7 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
         }}
         onDragEnd={(_, info) => settle(info.offset.x, info.velocity.x)}
         whileTap={expanded ? undefined : { scale: 0.985 }}
-        animate={{ opacity: lift ? 0.35 : 1, scale: lift ? 0.97 : 1 }}
+        animate={{ opacity: lift ? 0.35 : 1, scale: lift ? 0.97 : hold ? 1.03 : 1 }}
         onTap={(e) => {
           if (dragged.current || (e.target as HTMLElement).closest("textarea, button")) return;
           setExpanded((v) => !v);
@@ -219,6 +242,10 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
             setExpanded((v) => !v);
           } else if (e.key === "ArrowRight") commit(1, flickAction);
           else if (e.key === "ArrowLeft") commit(-1, flickAction);
+          else if (onNudge && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+            e.preventDefault();
+            onNudge(e.key === "ArrowUp" ? -1 : 1);
+          }
         }}
       >
         <motion.span

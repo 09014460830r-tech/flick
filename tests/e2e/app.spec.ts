@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addTask, carry, flick, login, memo, ready, settled, tab, taskByText, tasks } from "./helpers";
+import { addTask, carry, flick, holdAndDrag, login, memo, order, ready, settled, tab, taskByText, tasks } from "./helpers";
 
 test.describe("起動", () => {
   test("読み込み中は全画面スケルトンを表示し、完了後に消える", async ({ page }) => {
@@ -289,6 +289,7 @@ test.describe("分類とフリック", () => {
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.waitForTimeout(600);
+    await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2, { steps: 4 });
     await expect(page.getByTestId("lift-ghost")).toBeVisible();
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
     await expect(tab(page, "その他")).toHaveAttribute("data-drop", "true");
@@ -336,6 +337,59 @@ test.describe("分類とフリック", () => {
     await expect(page.getByTestId("lift-ghost")).toHaveCount(0);
     await tab(page, "完了").click();
     await expect(taskByText(page, "素早く")).toHaveCount(1);
+  });
+
+  test("長押しして上下にドラッグすると、同じタブの中で並べ替えられる", async ({ page }) => {
+    for (const t of ["A案", "B案", "C案"]) await addTask(page, t);
+    expect(await order(page)).toEqual(["C案", "B案", "A案"]);
+    const step = (await settled(taskByText(page, "C案").locator(".card"))).height + 10;
+    await holdAndDrag(page, taskByText(page, "C案"), step * 2 + 10, {
+      // Sliding within the tab: no lanes, no ghost — the card itself moves.
+      check: async () => {
+        await expect(page.getByTestId("lane")).toHaveCount(0);
+        await expect(page.getByTestId("lift-ghost")).toHaveCount(0);
+      },
+    });
+    await expect.poll(() => order(page)).toEqual(["B案", "A案", "C案"]);
+    await expect(tasks(page).filter({ hasText: "案" })).toHaveCount(3);
+    for (const t of ["A案", "B案", "C案"]) await expect(taskByText(page, t)).toHaveAttribute("data-bucket", "now");
+    await holdAndDrag(page, taskByText(page, "A案"), -step - 10);
+    await expect.poll(() => order(page)).toEqual(["A案", "B案", "C案"]);
+  });
+
+  test("並べ替えた順番は新しいメモを足しても、リロードしても残る", async ({ page }) => {
+    for (const t of ["一", "二", "三"]) await addTask(page, t);
+    const step = (await settled(taskByText(page, "三").locator(".card"))).height + 10;
+    await holdAndDrag(page, taskByText(page, "一"), -step * 2 - 10);
+    await expect.poll(() => order(page)).toEqual(["一", "三", "二"]);
+    await addTask(page, "四");
+    await expect.poll(() => order(page)).toEqual(["四", "一", "三", "二"]);
+    await page.reload();
+    await ready(page);
+    await expect.poll(() => order(page)).toEqual(["四", "一", "三", "二"]);
+  });
+
+  test("上下に動かさずに離すと何も起きない", async ({ page }) => {
+    for (const t of ["動かない1", "動かない2"]) await addTask(page, t);
+    await holdAndDrag(page, taskByText(page, "動かない2"), 4);
+    await expect.poll(() => order(page)).toEqual(["動かない2", "動かない1"]);
+    await expect(page.getByRole("status")).toHaveCount(0);
+  });
+
+  test("並べ替え中に横へずらすと、タブへの持ち運びに切り替わる", async ({ page }) => {
+    for (const t of ["切替1", "切替2"]) await addTask(page, t);
+    await carry(page, taskByText(page, "切替2"), "その他");
+    await expect(taskByText(page, "切替2")).toHaveCount(0);
+    await expect.poll(() => order(page)).toEqual(["切替1"]);
+    await tab(page, "その他").click();
+    await expect(taskByText(page, "切替2")).toHaveAttribute("data-bucket", "other");
+  });
+
+  test("キーボードの上下キーでも並べ替えられる", async ({ page }) => {
+    for (const t of ["上1", "上2"]) await addTask(page, t);
+    await taskByText(page, "上2").locator(".card").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(() => order(page)).toEqual(["上1", "上2"]);
   });
 
   test("下までスクロールしていてもタブは見えたまま", async ({ page }) => {
@@ -405,6 +459,20 @@ test.describe("Google認証とクラウド同期", () => {
     await ready(page);
     await tab(page, "次に").click();
     await expect(taskByText(page, "クラウド")).toHaveAttribute("data-bucket", "later");
+  });
+
+  test("ログイン中の並べ替えはサーバーに保存される", async ({ page }) => {
+    await login(page);
+    await ready(page);
+    for (const t of ["朝", "昼", "夜"]) await addTask(page, t);
+    const step = (await settled(taskByText(page, "夜").locator(".card"))).height + 10;
+    await holdAndDrag(page, taskByText(page, "夜"), step * 2 + 10);
+    await expect.poll(() => order(page)).toEqual(["昼", "朝", "夜"]);
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await ready(page);
+    await expect.poll(() => order(page)).toEqual(["昼", "朝", "夜"]);
   });
 
   test("ログイン前に書いたタスクはログイン時にアカウントへ取り込まれる", async ({ page }) => {

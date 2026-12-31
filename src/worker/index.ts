@@ -12,6 +12,7 @@ const MAX_TEXT = 2000;
 const isBucket = (b: unknown): b is Bucket => BUCKETS.includes(b as Bucket);
 const toFlag = (d: unknown) => (d === true || d === 1 ? 1 : 0);
 const cleanText = (t: unknown) => (typeof t === "string" ? t.trim().slice(0, MAX_TEXT) : "");
+const isRank = (r: unknown): r is number => typeof r === "number" && Number.isFinite(r);
 const isId = (id: unknown): id is string => typeof id === "string" && /^[\w-]{8,64}$/.test(id);
 
 const app = new Hono<App>();
@@ -36,7 +37,7 @@ app.get("/api/me", (c) => c.json({ user: c.get("user") }));
 
 app.get("/api/tasks", async (c) => {
   const { results } = await c.env.DB.prepare(
-    "SELECT id, text, bucket, done, created_at, updated_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC",
+    "SELECT id, text, bucket, done, COALESCE(rank, -created_at) AS rank, created_at, updated_at FROM tasks WHERE user_id = ? ORDER BY rank",
   )
     .bind(c.get("user").id)
     .all();
@@ -48,22 +49,31 @@ app.post("/api/tasks", async (c) => {
   const input = Array.isArray(body.tasks) ? body.tasks.slice(0, 100) : [];
   const now = Date.now();
   const rows = input
-    .map((t: { id?: unknown; text?: unknown; bucket?: unknown; done?: unknown; created_at?: unknown }, i: number) => ({
-      id: isId(t.id) ? t.id : crypto.randomUUID(),
-      text: cleanText(t.text),
-      bucket: isBucket(t.bucket) ? t.bucket : "now",
-      done: toFlag(t.done),
-      created_at: typeof t.created_at === "number" ? t.created_at : now + i,
-    }))
+    .map(
+      (
+        t: { id?: unknown; text?: unknown; bucket?: unknown; done?: unknown; rank?: unknown; created_at?: unknown },
+        i: number,
+      ) => {
+        const created_at = typeof t.created_at === "number" ? t.created_at : now + i;
+        return {
+          id: isId(t.id) ? t.id : crypto.randomUUID(),
+          text: cleanText(t.text),
+          bucket: isBucket(t.bucket) ? t.bucket : "now",
+          done: toFlag(t.done),
+          rank: isRank(t.rank) ? t.rank : -created_at,
+          created_at,
+        };
+      },
+    )
     .filter((t) => t.text);
   if (!rows.length) return c.json({ error: "text required" }, 400);
   const userId = c.get("user").id;
   await c.env.DB.batch(
     rows.map((t) =>
       c.env.DB.prepare(
-        `INSERT INTO tasks (id, user_id, text, bucket, done, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO tasks (id, user_id, text, bucket, done, rank, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO NOTHING`,
-      ).bind(t.id, userId, t.text, t.bucket, t.done, t.created_at, now),
+      ).bind(t.id, userId, t.text, t.bucket, t.done, t.rank, t.created_at, now),
     ),
   );
   return c.json({ tasks: rows.map((t) => ({ ...t, updated_at: now })) }, 201);
@@ -71,20 +81,27 @@ app.post("/api/tasks", async (c) => {
 
 app.patch("/api/tasks/:id", async (c) => {
   const body = await c.req
-    .json<{ text?: unknown; bucket?: unknown; done?: unknown }>()
+    .json<{ text?: unknown; bucket?: unknown; done?: unknown; rank?: unknown }>()
     .catch(() => ({}) as Record<string, unknown>);
   const text = body.text === undefined ? null : cleanText(body.text);
   const bucket = body.bucket === undefined ? null : body.bucket;
   const done = body.done === undefined ? null : body.done;
-  const nothing = text === null && bucket === null && done === null;
-  if (nothing || text === "" || (bucket !== null && !isBucket(bucket)) || (done !== null && typeof done !== "boolean")) {
+  const rank = body.rank === undefined ? null : body.rank;
+  const nothing = text === null && bucket === null && done === null && rank === null;
+  const invalid =
+    text === "" ||
+    (bucket !== null && !isBucket(bucket)) ||
+    (done !== null && typeof done !== "boolean") ||
+    (rank !== null && !isRank(rank));
+  if (nothing || invalid) {
     return c.json({ error: "invalid body" }, 400);
   }
   const res = await c.env.DB.prepare(
-    `UPDATE tasks SET text = COALESCE(?, text), bucket = COALESCE(?, bucket), done = COALESCE(?, done), updated_at = ?
+    `UPDATE tasks SET text = COALESCE(?, text), bucket = COALESCE(?, bucket), done = COALESCE(?, done),
+       rank = COALESCE(?, rank), updated_at = ?
      WHERE id = ? AND user_id = ?`,
   )
-    .bind(text, bucket, done === null ? null : toFlag(done), Date.now(), c.req.param("id"), c.get("user").id)
+    .bind(text, bucket, done === null ? null : toFlag(done), rank, Date.now(), c.req.param("id"), c.get("user").id)
     .run();
   if (!res.meta.changes) return c.json({ error: "not found" }, 404);
   return c.json({ ok: true });

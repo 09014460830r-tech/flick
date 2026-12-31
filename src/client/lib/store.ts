@@ -103,7 +103,7 @@ export async function boot() {
 
 const makeTask = (text: string, bucket: Bucket, i = 0): Task => {
   const now = Date.now() + i;
-  return { id: crypto.randomUUID(), text, bucket, done: false, created_at: now, updated_at: now };
+  return { id: crypto.randomUUID(), text, bucket, done: false, rank: -now, created_at: now, updated_at: now };
 };
 
 function insert(newTasks: Task[]) {
@@ -144,6 +144,9 @@ export function moveTask(id: string, patch: Pick<TaskPatch, "bucket" | "done">, 
     },
   });
 }
+
+/** Places a task at a new spot in its bucket. */
+export const rankTask = (id: string, rank: number) => patchTask(id, { rank });
 
 export const editTask = (id: string, text: string) => text.trim() && patchTask(id, { text: text.trim() });
 

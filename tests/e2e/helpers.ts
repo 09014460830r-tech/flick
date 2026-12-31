@@ -108,3 +108,39 @@ export async function carry(page: Page, row: Locator, tabName: string, opts: { h
     await page.mouse.up();
   }
 }
+
+/** Texts of the cards in the open tab, top to bottom. */
+export const order = (page: Page) =>
+  page.locator('[data-testid=task][data-present=true] .task-text').allInnerTexts();
+
+/** Long-presses a card and drags it straight up or down by `dy` before letting go. */
+export async function holdAndDrag(page: Page, row: Locator, dy: number, opts: { check?: () => Promise<void> } = {}) {
+  const card = row.locator(".card");
+  await expect.poll(() => card.evaluate((el) => el.style.transform), { timeout: 8000 }).toMatch(/^(none)?$/);
+  const box = await settled(card);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const steps = 15;
+  const hasTouch = await page.evaluate(() => navigator.maxTouchPoints > 0);
+  if (hasTouch) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: string, ty: number) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: ty, id: 1 }] });
+    await touch("touchStart", y);
+    await page.waitForTimeout(600);
+    for (let i = 1; i <= steps; i++) {
+      await touch("touchMove", y + (dy * i) / steps);
+      await page.waitForTimeout(16);
+    }
+    await opts.check?.();
+    await touch("touchEnd", y + dy);
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.waitForTimeout(600);
+    await page.mouse.move(x, y + dy, { steps });
+    await opts.check?.();
+    await page.mouse.up();
+  }
+}
