@@ -214,7 +214,18 @@ export function TaskCard({ task, nudge, onMove, onDone, onRestore, onDelete, onE
         }}
         onPointerMove={(e) => {
           const p = press.current;
-          if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP) cancelPress();
+          if (!p) return;
+          const dx = e.clientX - p.x;
+          const dy = e.clientY - p.y;
+          if (Math.hypot(dx, dy) <= PRESS_SLOP) return;
+          cancelPress();
+          // A mouse can't scroll by dragging, so an up/down drag picks the card up right away.
+          // Touch keeps the long-press: there, a plain vertical swipe scrolls the page.
+          if (e.pointerType === "mouse" && Math.abs(dy) > Math.abs(dx)) {
+            dragged.current = true;
+            x.set(0);
+            setHold({ x: p.x, y: p.y });
+          }
         }}
         onPointerUp={cancelPress}
         onPointerCancel={cancelPress}

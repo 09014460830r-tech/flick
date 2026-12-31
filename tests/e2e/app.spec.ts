@@ -385,6 +385,50 @@ test.describe("分類とフリック", () => {
     await expect(taskByText(page, "切替2")).toHaveAttribute("data-bucket", "other");
   });
 
+  test("マウスなら待たずに上下ドラッグで並べ替え、そのままタブまで上げれば移動できる", async ({ page, isMobile }) => {
+    test.skip(isMobile, "タッチでは縦スワイプはスクロールなので長押しが必要");
+    for (const t of ["即1", "即2", "即3"]) await addTask(page, t);
+    const box = await settled(taskByText(page, "即3").locator(".card"));
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx, cy + (box.height + 10) * 2 + 10, { steps: 12 });
+    await page.mouse.up();
+    await expect.poll(() => order(page)).toEqual(["即2", "即1", "即3"]);
+    await expect(taskByText(page, "即3")).toHaveAttribute("data-done", "false");
+
+    const from = await settled(taskByText(page, "即1").locator(".card"));
+    const to = (await tab(page, "いつか").boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 15 });
+    await page.mouse.up();
+    await expect(taskByText(page, "即1")).toHaveCount(0);
+    await tab(page, "いつか").click();
+    await expect(taskByText(page, "即1")).toHaveAttribute("data-bucket", "someday");
+  });
+
+  test("タッチでは待たずに縦に動かしても持ち上がらない（スクロールになる）", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "タッチ端末のみ");
+    for (const t of ["縦1", "縦2"]) await addTask(page, t);
+    const box = await settled(taskByText(page, "縦2").locator(".card"));
+    const cdp = await page.context().newCDPSession(page);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    const touch = (type: string, ty: number) =>
+      cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: ty, id: 1 }] });
+    await touch("touchStart", y);
+    for (let i = 1; i <= 10; i++) {
+      await touch("touchMove", y + i * 15);
+      await page.waitForTimeout(16);
+    }
+    await touch("touchEnd", y + 150);
+    await cdp.detach();
+    await page.waitForTimeout(400);
+    await expect.poll(() => order(page)).toEqual(["縦2", "縦1"]);
+  });
+
   test("キーボードの上下キーでも並べ替えられる", async ({ page }) => {
     for (const t of ["上1", "上2"]) await addTask(page, t);
     await taskByText(page, "上2").locator(".card").focus();
